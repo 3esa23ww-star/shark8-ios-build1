@@ -1,0 +1,43 @@
+name: Build SHARK 8 iOS (No-Jailbreak)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      decrypted_ipa_url:
+        description: 'Optional direct URL to a decrypted 8 Ball Pool .ipa'
+        required: false
+        default: ''
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract iOS sources and build Shark8iOS.dylib
+        run: |
+          unzip -o Shark8iOS_GitHub_Upload.zip
+          cd EightBalliOS
+          make clean && make
+          ! strings build/Shark8iOS.dylib | grep -E "eb16f088|MOf31IS22G|licenseauth.com"
+          ls -lh build/Shark8iOS.dylib
+
+      - name: Inject into decrypted IPA (if URL provided)
+        if: ${{ github.event.inputs.decrypted_ipa_url != '' }}
+        working-directory: EightBalliOS
+        run: |
+          curl -fSL "${{ github.event.inputs.decrypted_ipa_url }}" -o input_8bp.ipa
+          chmod +x scripts/inject_ipa.sh
+          ./scripts/inject_ipa.sh input_8bp.ipa build/Shark8iOS.dylib build/Shark8_8BP_NoJB.ipa
+
+      - name: Upload Shark8 iOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shark8-iOS-NoJB
+          path: |
+            EightBalliOS/build/Shark8iOS.dylib
+            EightBalliOS/build/Shark8_8BP_NoJB.ipa
+          if-no-files-found: warn
