@@ -12,32 +12,60 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract iOS sources and build Shark8iOS.dylib
+      - name: Install LLVM Clang + Mach-O LLD + iOS SDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm unzip curl git
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          ls -d /tmp/sdks/iPhoneOS*.sdk
+
+      - name: Extract iOS sources and cross-compile Shark8iOS.dylib (ARM64 Mach-O)
         run: |
           unzip -o Shark8iOS_GitHub_Upload.zip
-          cd EightBalliOS
-          make clean && make
-          ! strings build/Shark8iOS.dylib | grep -E "eb16f088|MOf31IS22G|licenseauth.com"
-          ls -lh build/Shark8iOS.dylib
+          SDK="$(ls -d /tmp/sdks/iPhoneOS*.sdk | sort -V | tail -n 1)"
+          echo "[+] Using iOS SDK: $SDK"
+          mkdir -p EightBalliOS/build
+          clang++ \
+            -target arm64-apple-ios14.0 \
+            -fuse-ld=lld \
+            -isysroot "$SDK" \
+            -isystem "$SDK/usr/include/c++/v1" \
+            -std=c++20 \
+            -O2 \
+            -fobjc-arc \
+            -fPIC \
+            -fvisibility=hidden \
+            -fvisibility-inlines-hidden \
+            -fno-rtti \
+            -IEightBalliOS/src \
+            -IEightBallInternal/src \
+            -dynamiclib \
+            -Wl,-install_name,@executable_path/Frameworks/Shark8iOS.dylib \
+            -Wl,-dead_strip \
+            EightBalliOS/src/ios_main.mm \
+            EightBalliOS/src/ios_auth_gate.mm \
+            EightBalliOS/src/ios_engine_hook.mm \
+            EightBalliOS/src/ios_overlay.mm \
+            -framework Foundation \
+            -framework UIKit \
+            -framework Security \
+            -framework QuartzCore \
+            -framework CoreGraphics \
+            -lobjc \
+            -o EightBalliOS/build/Shark8iOS.dylib
+          llvm-strip -x EightBalliOS/build/Shark8iOS.dylib
+          file EightBalliOS/build/Shark8iOS.dylib
+          ! strings EightBalliOS/build/Shark8iOS.dylib | grep -E "eb16f088|MOf31IS22G|licenseauth.com"
+          ls -lh EightBalliOS/build/Shark8iOS.dylib
 
-      - name: Inject into decrypted IPA (if URL provided)
-        if: ${{ github.event.inputs.decrypted_ipa_url != '' }}
-        working-directory: EightBalliOS
-        run: |
-          curl -fSL "${{ github.event.inputs.decrypted_ipa_url }}" -o input_8bp.ipa
-          chmod +x scripts/inject_ipa.sh
-          ./scripts/inject_ipa.sh input_8bp.ipa build/Shark8iOS.dylib build/Shark8_8BP_NoJB.ipa
-
-      - name: Upload Shark8 iOS artifacts
+      - name: Upload Shark8 iOS dylib
         uses: actions/upload-artifact@v4
         with:
           name: Shark8-iOS-NoJB
-          path: |
-            EightBalliOS/build/Shark8iOS.dylib
-            EightBalliOS/build/Shark8_8BP_NoJB.ipa
-          if-no-files-found: warn
+          path: EightBalliOS/build/Shark8iOS.dylib
+          if-no-files-found: error
